@@ -17,6 +17,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(cli.main([]), 0)
         run.assert_called_once_with(dev=False)
 
+    def test_missing_console_streams_go_to_a_log_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict("os.environ", {"PDF_NARRATOR_CONFIG_DIR": temporary}), patch.object(
+                    cli.sys, "stdout", None), patch.object(cli.sys, "stderr", None):
+                cli._ensure_streams()
+                print("hello", file=cli.sys.stderr)
+                cli.sys.stderr.close()
+            self.assertIn("hello", (Path(temporary) / "app.log").read_text(encoding="utf-8"))
+
     def test_classic_ui_opens_tk_window(self):
         app = Mock()
         with patch.dict("sys.modules", {"ui": types.SimpleNamespace(AudiobookApp=Mock(return_value=app))}):
