@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import os
 import shutil
 import sys
 import tempfile
@@ -77,7 +78,22 @@ def _export(args, source, output_dir, audio_files, temporary, chapters):
     print(export_m4b(audio_files, output_dir / (source.stem + ".m4b"), chapter_titles=chapter_titles, **metadata))
 
 
+def _ensure_streams():
+    """pythonw has no console: give libraries that log or print (Kokoro, tqdm) a file."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    from library import config_dir
+    try:
+        config_dir().mkdir(parents=True, exist_ok=True)
+        log = open(config_dir() / "app.log", "w", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        log = open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
+
+
 def main(argv=None):
+    _ensure_streams()
     args = _parser().parse_args(argv)
     if args.input is None:
         if args.ui == "desktop":

@@ -91,7 +91,9 @@ def _run_ffmpeg(command, cancellation_flag, error_log):
     if cancellation_flag and cancellation_flag():
         raise InterruptedError("M4B export cancelled.")
     with error_log.open("w+") as errors:
-        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors) as process:
+        # Without this, ffmpeg opens its own console window when the app runs under pythonw.
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
             try:
                 while process.poll() is None:
                     if cancellation_flag and cancellation_flag():
