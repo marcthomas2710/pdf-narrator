@@ -143,6 +143,10 @@ def test_export_requires_all_chapters_and_writes_record(tmp_path):
 def test_mp3_export_writes_one_file_per_chapter(tmp_path):
     library, service = _service(tmp_path, generate=_fake_generate([]))
     book = _imported_book(tmp_path, library, service, chapters=2)
+    # A second chapter, so the export is a folder rather than a single file.
+    library.text_dir(book).joinpath("2_More.txt").write_text(TEXT, encoding="utf-8")
+    book["chapters"].append(dict(book["chapters"][0], id="2_More", file="2_More.txt", title="More"))
+    library.save(book)
     service.submit("create", book["id"])
     service.submit("export", book["id"], format="mp3")
     _wait_idle(service)
@@ -182,14 +186,15 @@ def test_batch_job_creates_exports_to_chosen_folder_and_cleans_up(tmp_path):
     library, service = _service(tmp_path, generate=_fake_generate([]))
     output = tmp_path / "out"
     service.settings.update(output_dir=str(output), delete_intermediate=True)
-    (output / "book").mkdir(parents=True)  # another book's export must not be overwritten
+    output.mkdir()
+    (output / "book.mp3").write_bytes(b"other")  # another book's export must not be overwritten
     book = _imported_book(tmp_path, library, service, chapters=2)
     service.submit("create", book["id"], batch=True, voice="am_adam", speed=1.2, format="mp3")
     _wait_idle(service)
     book = library.get(book["id"])
     assert book["voice"] == "am_adam" and book["speed"] == 1.2
-    assert Path(book["export"]["path"]) == (output / "book (2)").resolve()
-    assert list((output / "book (2)").glob("*.mp3"))
+    assert Path(book["export"]["path"]) == (output / "book (2).mp3").resolve()
+    assert (output / "book.mp3").read_bytes() == b"other"
     assert book["export"]["cleaned"] and not library.audio_dir(book).exists()
     assert library.text_dir(book).is_dir() and library.source_path(book).is_file()
     assert all(chapter["audio"] is None for chapter in book["chapters"])
@@ -222,3 +227,17 @@ def test_remove_unconverted_keeps_books_with_audio_or_export(tmp_path):
     assert api.remove_unconverted([]) == 1
     assert {book["id"] for book in library.books()} == {made["id"], exported["id"]}
     assert (tmp_path / "book.txt").is_file()
+
+
+def test_single_chapter_mp3_is_named_like_its_source_file(tmp_path):
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    output = tmp_path / "out"
+    service.settings.update(output_dir=str(output))
+    source = tmp_path / "01_Start_here_EN.txt"
+    source.write_text(TEXT, encoding="utf-8")
+    book = library.create_from_file(source)
+    service.submit("import", book["id"])
+    service.submit("create", book["id"], batch=True, voice=None, speed=None, format="mp3")
+    _wait_idle(service)
+    assert [path.name for path in output.iterdir()] == ["01_Start_here_EN.mp3"]
+    assert Path(library.get(book["id"])["export"]["path"]) == (output / "01_Start_here_EN.mp3").resolve()
