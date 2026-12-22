@@ -213,11 +213,18 @@ class Api:
 
     def remove_unconverted(self, book_ids):
         """Remove the library copy of books with no audio and no export; no ids means all of them."""
+        return self._remove_many(book_ids, self._unconverted)
+
+    def remove_books(self, book_ids):
+        """Take books off the list; no ids means all. Files outside the library are not touched."""
+        return self._remove_many(book_ids, lambda book: True)
+
+    def _remove_many(self, book_ids, matches):
         wanted = set(book_ids or [])
         count = 0
         for book in self._library.books():
             book_id = book["id"]
-            if (wanted and book_id not in wanted) or not self._unconverted(book):
+            if (wanted and book_id not in wanted) or not matches(book):
                 continue
             active = self._jobs.snapshot()["active"]
             job = self._jobs.book_job(book_id)
@@ -228,6 +235,13 @@ class Api:
             self.remove_book(book_id)
             count += 1
         return count
+
+    def _library_only(self, book):
+        """True when removing the book would delete audio that exists nowhere else."""
+        export = book.get("export")
+        if export:
+            return not Path(export["path"]).is_absolute()
+        return not self._unconverted(book)
 
     def _unconverted(self, book):
         return not book.get("export") and not any(self._library.audio_dir(book).glob("*.wav"))
@@ -380,7 +394,7 @@ class Api:
             "summary": summary, "job": self._jobs.book_job(book["id"]),
             "exported": bool(book.get("export")),
             "cleaned": bool((book.get("export") or {}).get("cleaned")),
-            "unconverted": self._unconverted(book), "updated_at": book.get("updated_at"),
+            "unconverted": self._unconverted(book), "library_only": self._library_only(book), "updated_at": book.get("updated_at"),
         }
 
     def _detect_devices(self):

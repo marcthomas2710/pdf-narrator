@@ -241,3 +241,21 @@ def test_single_chapter_mp3_is_named_like_its_source_file(tmp_path):
     _wait_idle(service)
     assert [path.name for path in output.iterdir()] == ["01_Start_here_EN.mp3"]
     assert Path(library.get(book["id"])["export"]["path"]) == (output / "01_Start_here_EN.mp3").resolve()
+
+
+def test_remove_books_clears_the_list_but_keeps_exported_files(tmp_path):
+    from webui.api import Api
+
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    output = tmp_path / "out"
+    service.settings.update(output_dir=str(output))
+    api = Api(library, service.settings, service, None, detect_devices=False)
+    book = _imported_book(tmp_path, library, service, chapters=1)
+    service.submit("create", book["id"], batch=True, voice=None, speed=None, format="mp3")
+    _wait_idle(service)
+    exported = Path(library.get(book["id"])["export"]["path"])
+    _imported_book(tmp_path, library, service)
+
+    assert api.remove_books([]) == 2
+    assert library.books() == []
+    assert exported.is_file() and (tmp_path / "book.txt").is_file()
