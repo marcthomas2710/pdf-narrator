@@ -355,9 +355,11 @@ class JobService:
         chosen = self.settings.values.get("output_dir")
         folder = Path(chosen) if chosen else book_folder / "export"
         folder.mkdir(parents=True, exist_ok=True)
-        name = _file_name(book["title"])
+        # MP3s keep the source file's name, so they pair up with the files they came from.
+        name = Path(book["source_name"]).stem if export_format == "mp3" else _file_name(book["title"])
         if chosen:
-            name = _free_name(folder, name, ".m4b" if export_format == "m4b" else "", book)
+            suffix = ".m4b" if export_format == "m4b" else ".mp3" if len(finished) == 1 else ""
+            name = _free_name(folder, name, suffix, book)
         self._update(job, message="Exporting audiobook")
         if export_format == "m4b":
             export_m4b = self._export_m4b or _default_export_m4b()
@@ -367,7 +369,7 @@ class JobService:
                               cancellation_flag=self._is_cancelled,
                               chapter_titles=[chapter["title"] for chapter, _ in finished])
         elif export_format == "mp3":
-            path = self._export_mp3(job, book, finished, folder / name)
+            path = self._export_mp3(job, book, finished, folder, name)
         else:
             raise ValueError("Export format must be m4b or mp3.")
         book = self.library.get(book["id"])
@@ -394,14 +396,17 @@ class JobService:
         self.library.save(book)
         self.log(f"Deleted intermediate files of {book['title']}.")
 
-    def _export_mp3(self, job, book, finished, folder):
+    def _export_mp3(self, job, book, finished, folder, name):
+        """One chapter gives <name>.mp3; several give a <name> folder with one file each."""
         import soundfile as sf
+        single = len(finished) == 1
+        folder = folder if single else folder / name
         folder.mkdir(parents=True, exist_ok=True)
         for index, (chapter, audio) in enumerate(finished, 1):
             if self._cancelled:
                 raise InterruptedError("Export cancelled.")
             data, rate = sf.read(audio, dtype="float32")
-            target = folder / f"{index:03d} - {_file_name(chapter['title'])}.mp3"
+            target = folder / (f"{name}.mp3" if single else f"{index:03d} - {_file_name(chapter['title'])}.mp3")
             with tempfile.NamedTemporaryFile(dir=folder, suffix=".mp3", delete=False) as handle:
                 temporary = Path(handle.name)
             try:
@@ -410,7 +415,7 @@ class JobService:
             finally:
                 temporary.unlink(missing_ok=True)
             self._update(job, progress=100 * index / len(finished))
-        return folder
+        return target if single else folder
 
 
 def _free_name(folder, name, suffix, book):
