@@ -203,3 +203,22 @@ def test_batch_keeps_the_book_voice_for_another_language_and_keeps_audio_by_defa
     book = library.get(book["id"])
     assert book["voice"] == "af_heart" and book["export"]["format"] == "mp3"
     assert library.summary(book)["done"] == library.summary(book)["included"]
+
+
+def test_remove_unconverted_keeps_books_with_audio_or_export(tmp_path):
+    from webui.api import Api
+
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    api = Api(library, service.settings, service, None, detect_devices=False)
+    made = _imported_book(tmp_path, library, service)
+    service.submit("create", made["id"])
+    _wait_idle(service)
+    exported = _imported_book(tmp_path, library, service)
+    exported["export"] = {"format": "mp3", "path": "export/x", "created_at": 0, "cleaned": True}
+    library.save(exported)
+    fresh, other = (_imported_book(tmp_path, library, service) for _ in range(2))
+
+    assert api.remove_unconverted([fresh["id"], made["id"]]) == 1
+    assert api.remove_unconverted([]) == 1
+    assert {book["id"] for book in library.books()} == {made["id"], exported["id"]}
+    assert (tmp_path / "book.txt").is_file()
