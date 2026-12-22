@@ -81,7 +81,7 @@ function bookBadge(book) {
   }
   if (job && job.kind === "export") return `<span class="badge b-run"><span class="spin"></span>Exporting…</span>`;
   if (!s) return "";
-  if (book.cleaned && !s.done) return `<span class="badge b-ok">${icon("check", 12)}Exported</span>`;
+  if ((book.cleaned || book.exported) && !s.done) return `<span class="badge b-ok">${icon("check", 12)}Exported</span>`;
   if (s.included && s.done === s.included) return book.exported
     ? `<span class="badge b-ok">${icon("check", 12)}Exported · ${fmtDur(s.seconds)}</span>`
     : `<span class="badge b-ok">${icon("check", 12)}Ready to export · ${fmtDur(s.seconds)}</span>`;
