@@ -147,3 +147,34 @@ def export_m4b(audio_files, output_path, title=None, author=None, cover_path=Non
             raise InterruptedError("M4B export cancelled.")
         os.replace(staged, output_path)
     return str(output_path)
+
+
+def export_mp3(audio_file, output_path, options, tags=None, cancellation_flag=None):
+    """Encode one chapter with the MP3 options from Settings (the mp3_* keys)."""
+    import soundfile as sf
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("MP3 options require ffmpeg on PATH.")
+    output_path = Path(output_path).resolve()
+    source = sf.info(str(audio_file))
+    rate = options["mp3_sample_rate"] or source.samplerate
+    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(Path(audio_file).resolve())]
+    if options["mp3_normalize"] and source.duration >= 3:  # loudnorm needs 3 s
+        command += ["-af", "loudnorm=I=-18:TP=-2:LRA=11"]
+    command += ["-ar", str(rate), "-ac", "1" if options["mp3_channels"] == "mono" else "2", "-c:a", "libmp3lame",
+                "-compression_level", str(options["mp3_quality"])]
+    if options["mp3_channels"] != "mono":
+        command += ["-joint_stereo", "1" if options["mp3_channels"] == "joint" else "0"]
+    if options["mp3_mode"] == "vbr":
+        command += ["-q:a", str(options["mp3_vbr_quality"])]
+    else:
+        # MP3 below 32 kHz (MPEG-2) stops at 160 kbps.
+        bitrate = options["mp3_bitrate"] if rate >= 32000 else min(options["mp3_bitrate"], 160)
+        command += ["-b:a", f"{bitrate}k"] + (["-abr", "1"] if options["mp3_mode"] == "abr" else [])
+    for key, value in (tags or {}).items():
+        if value:
+            command += ["-metadata", f"{key}={value}"]
+    command += ["-id3v2_version", "3", "-f", "mp3", str(output_path)]
+    with tempfile.TemporaryDirectory(dir=output_path.parent) as temporary:
+        _run_ffmpeg(command, cancellation_flag, Path(temporary) / "ffmpeg.log")
+    return str(output_path)
