@@ -1,3 +1,6 @@
+import json
+import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -259,3 +262,25 @@ def test_remove_books_clears_the_list_but_keeps_exported_files(tmp_path):
     assert api.remove_books([]) == 2
     assert library.books() == []
     assert exported.is_file() and (tmp_path / "book.txt").is_file()
+
+
+def _probe(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,channels,bit_rate:format_tags=title",
+                          "-of", "json", str(path)], capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    return data["streams"][0], data["format"].get("tags", {})
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_mp3_settings_shape_the_exported_file(tmp_path):
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    service.settings.update(mp3_sample_rate="44100", mp3_channels="joint", mp3_mode="cbr", mp3_bitrate="128",
+                            mp3_normalize=True)
+    book = _imported_book(tmp_path, library, service, chapters=1)
+    service.submit("create", book["id"], batch=True, voice=None, speed=None, format="mp3")
+    _wait_idle(service)
+    stream, tags = _probe(library.book_dir(book["id"]) / library.get(book["id"])["export"]["path"])
+    assert (stream["sample_rate"], stream["channels"], stream["bit_rate"]) == ("44100", 2, "128000")
+    assert tags["title"] == "book"
+    with pytest.raises(ValueError):
+        service.settings.update(mp3_bitrate=100)

@@ -249,3 +249,4 @@ body.dragging .dropzone{display:grid}
 
 .cbx.pick{background:var(--card)}
 .cbx.pick.on{background:var(--accent)}
+.mp3{display:flex;flex-direction:column;gap:8px;margin:4px 0}

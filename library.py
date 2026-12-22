@@ -91,7 +91,13 @@ def estimated_seconds(words, speed=1.0):
 
 class Settings:
     DEFAULTS = {"library_root": None, "export_format": "m4b", "device": "auto", "theme": "light",
-                "output_dir": None, "delete_intermediate": False}
+                "output_dir": None, "delete_intermediate": False,
+                # MP3 encoding; a sample rate of 0 keeps the voice's own (24 kHz).
+                "mp3_sample_rate": 0, "mp3_channels": "mono", "mp3_mode": "cbr", "mp3_bitrate": 64,
+                "mp3_vbr_quality": 4, "mp3_quality": 2, "mp3_normalize": False}
+    MP3_NUMBERS = {"mp3_sample_rate": (0, 16000, 22050, 24000, 32000, 44100, 48000),
+                   "mp3_bitrate": (32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+                   "mp3_vbr_quality": tuple(range(10)), "mp3_quality": tuple(range(10))}
 
     def __init__(self, path=None):
         self.path = Path(path) if path else config_dir() / "settings.json"
@@ -117,6 +123,17 @@ class Settings:
             raise ValueError("Unknown appearance.")
         if not isinstance(changes.get("delete_intermediate", False), bool):
             raise ValueError("delete_intermediate must be true or false.")
+        for key, allowed in self.MP3_NUMBERS.items():
+            if key in changes:
+                changes[key] = int(changes[key])  # the window sends select values as text
+                if changes[key] not in allowed:
+                    raise ValueError(f"Unsupported value for {key}.")
+        if changes.get("mp3_channels") not in (None, "mono", "stereo", "joint"):
+            raise ValueError("Channels must be mono, stereo or joint.")
+        if changes.get("mp3_mode") not in (None, "cbr", "vbr", "abr"):
+            raise ValueError("Bit rate mode must be cbr, vbr or abr.")
+        if not isinstance(changes.get("mp3_normalize", False), bool):
+            raise ValueError("mp3_normalize must be true or false.")
         self.values.update(changes)
         _write_json(self.path, self.values)
 

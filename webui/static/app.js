@@ -216,6 +216,28 @@ function outputControls(fallback) {
       Delete intermediate files after export <span class="muted small">(chapter audio and voice samples)</span></label>`;
 }
 
+function mp3Controls() {
+  const settings = S.overview?.settings || {};
+  if (!S.overview?.ffmpeg) return `<div class="muted small">MP3 options need FFmpeg, which is not installed.</div>`;
+  const rate = Number(settings.mp3_sample_rate || 0), mode = settings.mp3_mode || "cbr";
+  const select = (key, label, options, value = settings[key]) => `<label>${label} <select data-act="setting" data-key="${key}">${options.map(([v, text, off]) => `<option value="${v}" ${String(value) === String(v) ? "selected" : ""} ${off ? "disabled" : ""}>${text}</option>`).join("")}</select></label>`;
+  const low = rate < 32000;
+  const bitrates = [32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].map((v) => [v, `${v} kbps`, low && v > 160]);
+  return `<div class="mp3"><b>MP3 settings</b>
+    <div class="brow">
+      ${select("mp3_sample_rate", "Sample rate", [[0, "Original (24 kHz)"], [16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]], rate === 24000 ? 0 : rate)}
+      ${select("mp3_channels", "Channels", [["mono", "Mono"], ["stereo", "Stereo"], ["joint", "Joint stereo"]])}
+      ${select("mp3_mode", "Bit rate mode", [["cbr", "Constant (CBR)"], ["vbr", "Variable (VBR)"], ["abr", "Average (ABR)"]])}
+      ${mode === "vbr"
+        ? select("mp3_vbr_quality", "VBR quality", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((v) => [v, `V${v}${v === 0 ? " (best, largest)" : v === 9 ? " (smallest)" : ""}`]))
+        : select("mp3_bitrate", "Bit rate", bitrates, low ? Math.min(settings.mp3_bitrate, 160) : settings.mp3_bitrate)}
+      ${select("mp3_quality", "Encoder", [[0, "Best (slowest)"], [2, "High"], [5, "Standard"], [7, "Fast"]])}
+    </div>
+    <label class="check"><input type="checkbox" data-act="mp3-normalize" ${settings.mp3_normalize ? "checked" : ""}>
+      Even out loudness <span class="muted small">(same volume across files)</span></label>
+    <div class="muted small">The voice is mono at 24 kHz, so stereo or a higher sample rate makes no audible improvement.${low ? " Below 32 kHz, MP3 stops at 160 kbps." : ""}</div></div>`;
+}
+
 function batchBar(books) {
   const ids = books.map((book) => book.id);
   S.selected = new Set([...S.selected].filter((id) => ids.includes(id)));
@@ -234,6 +256,7 @@ function batchBar(books) {
       <label>Speed <select data-act="batch" data-key="speed">${option("", "Each book's own", S.batch.speed)}${["0.8", "0.9", "1", "1.1", "1.2", "1.3"].map((v) => option(v, v + "×", S.batch.speed)).join("")}</select></label>
       <label>Format <select data-act="batch" data-key="format">${S.overview?.ffmpeg ? option("m4b", "Audiobook (M4B)", batchFormat()) : ""}${option("mp3", "MP3 per chapter", batchFormat())}</select></label>
     </div>
+    ${batchFormat() === "mp3" ? mp3Controls() : ""}
     ${outputControls("Each book's folder in the library")}
     <div class="brow"><span class="muted small grow">${S.selected.size ? plural(S.selected.size, "book") + " selected" : "Nothing selected: converts every book not exported yet"}</span>
       ${removable ? `<button class="btn big danger" data-act="remove-unconverted" title="Removes the library copy only. Your original files are not touched.">${icon("trash", 14)}${S.confirmClear ? `Click again to remove ${plural(removable, "book")}` : `Remove ${removable} unconverted`}</button>` : ""}
@@ -519,6 +542,7 @@ function exportStage(book) {
         <div class="srow"><div class="l"><b>Cover</b><small>${book.cover_url ? "From the book" : "None found; the audiobook will have no cover"}</small></div>${book.cover_url ? coverHtml(book, "sm") : ""}</div>
         <div class="srow"><div class="l"><b>Library copy</b><small>${esc(book.folder)}</small></div><button class="btn" data-act="reveal" data-which="folder">${icon("folder")}Open folder</button></div>
       </div>
+      ${format === "mp3" ? mp3Controls() : ""}
       ${outputControls(book.folder + "/export")}
       <div class="footer-acts"><span class="muted small">${exporting ? "Exporting… this takes about a minute for a long book." : complete ? `~${fmtDur(s.seconds)} of audio in ${plural(s.included, "chapter")}.` : ""}</span>
         <button class="btn primary big" data-act="export" ${complete && !exporting && !busy(book) ? "" : "disabled"}>${exporting ? '<span class="spin"></span>Exporting…' : icon("dl") + (book.export ? "Export again" : "Export audiobook")}</button></div>
@@ -573,6 +597,7 @@ function settingsScreen() {
     body = `<div class="srow"><div class="l"><b>Library folder</b><small>${esc(settings.library_root || "")}</small></div><button class="btn" data-act="library-folder">Change</button></div>
       <div class="srow"><div class="l"><b>Default export</b><small>Format chosen first on the Export step</small></div>
       <select data-act="setting" data-key="export_format"><option value="m4b" ${settings.export_format === "m4b" ? "selected" : ""}>Audiobook (M4B)</option><option value="mp3" ${settings.export_format === "mp3" ? "selected" : ""}>MP3 per chapter</option></select></div>
+      <div class="srow" style="display:block">${mp3Controls()}</div>
       <div class="srow"><div class="l"><b>Appearance</b></div><div class="seg">${[["light", "Light"], ["dark", "Dark"], ["system", "System"]].map(([k, l]) => `<button class="${(settings.theme || "light") === k ? "on" : ""}" data-act="theme" data-theme="${k}">${l}</button>`).join("")}</div></div>`;
   }
   return `<div class="wrap"><h1 style="margin-bottom:20px">Settings</h1><div class="sgrid">
@@ -774,11 +799,15 @@ document.addEventListener("change", async (event) => {
     await loadVoices(); render();
   } else if (el.dataset.act === "batch") {
     S.batch[el.dataset.key] = el.value; el.blur(); render();
+  } else if (el.dataset.act === "mp3-normalize") {
+    await call("update_settings", { mp3_normalize: el.checked }).catch(() => {});
+    await refresh(); render();
   } else if (el.dataset.act === "cleanup") {
     await call("update_settings", { delete_intermediate: el.checked }).catch(() => {});
     await refresh(); render();
   } else if (el.dataset.act === "setting") {
     await call("update_settings", { [el.dataset.key]: el.value }).catch(() => {});
+    el.blur();
     await refresh(); render();
   }
 });

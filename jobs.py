@@ -399,18 +399,28 @@ class JobService:
     def _export_mp3(self, job, book, finished, folder, name):
         """One chapter gives <name>.mp3; several give a <name> folder with one file each."""
         import soundfile as sf
+        from audiobook_export import export_mp3
         single = len(finished) == 1
+        # Without ffmpeg there is still a plain MP3, but the MP3 settings cannot apply.
+        encode = shutil.which("ffmpeg") is not None
+        if not encode:
+            self.log("FFmpeg is not installed, so the MP3 settings were not applied.", "warning")
         folder = folder if single else folder / name
         folder.mkdir(parents=True, exist_ok=True)
         for index, (chapter, audio) in enumerate(finished, 1):
             if self._cancelled:
                 raise InterruptedError("Export cancelled.")
-            data, rate = sf.read(audio, dtype="float32")
             target = folder / (f"{name}.mp3" if single else f"{index:03d} - {_file_name(chapter['title'])}.mp3")
             with tempfile.NamedTemporaryFile(dir=folder, suffix=".mp3", delete=False) as handle:
                 temporary = Path(handle.name)
             try:
-                sf.write(temporary, data, rate, format="MP3")
+                if encode:
+                    tags = {"title": book["title"] if single else chapter["title"], "album": book["title"],
+                            "artist": book.get("author"), "track": f"{index}/{len(finished)}"}
+                    export_mp3(audio, temporary, self.settings.values, tags, self._is_cancelled)
+                else:
+                    data, rate = sf.read(audio, dtype="float32")
+                    sf.write(temporary, data, rate, format="MP3")
                 temporary.replace(target)
             finally:
                 temporary.unlink(missing_ok=True)
