@@ -90,7 +90,8 @@ def estimated_seconds(words, speed=1.0):
 
 
 class Settings:
-    DEFAULTS = {"library_root": None, "export_format": "m4b", "device": "auto", "theme": "light"}
+    DEFAULTS = {"library_root": None, "export_format": "m4b", "device": "auto", "theme": "light",
+                "output_dir": None, "delete_intermediate": False}
 
     def __init__(self, path=None):
         self.path = Path(path) if path else config_dir() / "settings.json"
@@ -114,6 +115,8 @@ class Settings:
             raise ValueError("Unknown processor.")
         if changes.get("theme") not in (None, "light", "dark", "system"):
             raise ValueError("Unknown appearance.")
+        if not isinstance(changes.get("delete_intermediate", False), bool):
+            raise ValueError("delete_intermediate must be true or false.")
         self.values.update(changes)
         _write_json(self.path, self.values)
 

@@ -10,6 +10,7 @@ import contextlib
 import io
 import itertools
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -87,6 +88,8 @@ class JobService:
         with self._lock:
             for job in self._jobs():
                 if job["kind"] == kind and job["book_id"] == book_id:
+                    if options and job["state"] == "queued":
+                        job["options"] = options
                     return job["id"]
             job = {"id": next(self._ids), "kind": kind, "book_id": book_id, "options": options,
                    "state": "queued", "queued_at": time.time()}
@@ -161,7 +164,7 @@ class JobService:
             state = self._samples.get(key)
             if path.is_file():
                 self._samples[key] = {"state": "ready", "path": str(path)}
-            elif state is None or state["state"] == "error":
+            elif state is None or state["state"] != "running":  # also remake a sample deleted by cleanup
                 self._samples[key] = {"state": "running", "path": str(path)}
                 book = self.library.get(book_id)
                 threading.Thread(target=self._make_sample, daemon=True,
@@ -269,7 +272,26 @@ class JobService:
         self.log(f"Found {summary['total']} sections; {summary['included']} will be narrated.")
 
     def _run_create(self, job):
+        """Create missing chapter audio. A batch job then exports the book."""
+        options = job.get("options") or {}
+        batch = options.get("batch")
         book = self.library.get(job["book_id"])
+        if batch:
+            if book["state"] != "ready":
+                self.log(f"Skipped {book['title']}: its text could not be read.", "error")
+                return
+            voice = options.get("voice")
+            # A voice only reads its own language; other books keep their voice.
+            if voice and voice[0] == book["language"]:
+                book["voice"] = voice
+            if options.get("speed"):
+                book["speed"] = options["speed"]
+            self.library.save(book)
+        self._create_audio(job, book)
+        if batch:
+            self._run_export(job)
+
+    def _create_audio(self, job, book):
         pending = self.library.pending_chapters(book)
         if not pending:
             self.log("Every chapter is already up to date.")
@@ -329,8 +351,13 @@ class JobService:
         if not finished:
             raise RuntimeError("Create every chapter before exporting.")
         export_format = job["options"].get("format") or self.settings.values["export_format"]
-        folder = self.library.book_dir(book["id"]) / "export"
+        book_folder = self.library.book_dir(book["id"])
+        chosen = self.settings.values.get("output_dir")
+        folder = Path(chosen) if chosen else book_folder / "export"
+        folder.mkdir(parents=True, exist_ok=True)
         name = _file_name(book["title"])
+        if chosen:
+            name = _free_name(folder, name, ".m4b" if export_format == "m4b" else "", book)
         self._update(job, message="Exporting audiobook")
         if export_format == "m4b":
             export_m4b = self._export_m4b or _default_export_m4b()
@@ -344,11 +371,28 @@ class JobService:
         else:
             raise ValueError("Export format must be m4b or mp3.")
         book = self.library.get(book["id"])
-        # Relative to the book folder, so a moved library keeps working.
-        relative = Path(path).resolve().relative_to(self.library.book_dir(book["id"]))
-        book["export"] = {"format": export_format, "path": relative.as_posix(), "created_at": time.time()}
+        path = Path(path).resolve()
+        # Relative inside the book folder, so a moved library keeps working.
+        stored = path.relative_to(book_folder).as_posix() if path.is_relative_to(book_folder) else str(path)
+        book["export"] = {"format": export_format, "path": stored, "created_at": time.time()}
         self.library.save(book)
-        self.log(f"Exported {Path(path).name}", "success")
+        self.log(f"Exported {path.name}", "success")
+        if self.settings.values.get("delete_intermediate"):
+            self._delete_intermediate(book, path)
+
+    def _delete_intermediate(self, book, exported):
+        """Remove chapter audio and voice samples. Text, source copy and export stay."""
+        if not exported.exists():
+            return
+        book_folder = self.library.book_dir(book["id"])
+        for folder in (self.library.audio_dir(book), book_folder / "samples"):
+            if folder.is_dir() and not exported.is_relative_to(folder.resolve()):
+                shutil.rmtree(folder, ignore_errors=True)
+        for chapter in book["chapters"]:
+            chapter["audio"] = None
+        book["export"]["cleaned"] = True
+        self.library.save(book)
+        self.log(f"Deleted intermediate files of {book['title']}.")
 
     def _export_mp3(self, job, book, finished, folder):
         import soundfile as sf
@@ -367,6 +411,17 @@ class JobService:
                 temporary.unlink(missing_ok=True)
             self._update(job, progress=100 * index / len(finished))
         return folder
+
+
+def _free_name(folder, name, suffix, book):
+    """A name in a shared output folder that does not overwrite another book's export."""
+    previous = (book.get("export") or {}).get("path")
+    candidate, number = name, 2
+    while True:
+        target = folder / (candidate + suffix)
+        if not target.exists() or (previous and Path(previous) == target.resolve()):
+            return candidate
+        candidate, number = f"{name} ({number})", number + 1
 
 
 def _file_name(text):

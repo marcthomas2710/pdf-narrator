@@ -10,6 +10,7 @@ const S = {
   playing: null, previewId: null, tableFilter: "all", exportFormat: null,
   settingsTab: "general", activitySeq: 0, activity: [], drawer: false, logFilter: "all",
   diagnostics: null, modal: null, confirmRemove: false,
+  batch: { voice: "", speed: "", format: null }, selected: new Set(), allVoices: null,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -80,6 +81,7 @@ function bookBadge(book) {
   }
   if (job && job.kind === "export") return `<span class="badge b-run"><span class="spin"></span>Exporting…</span>`;
   if (!s) return "";
+  if (book.cleaned && !s.done) return `<span class="badge b-ok">${icon("check", 12)}Exported</span>`;
   if (s.included && s.done === s.included) return book.exported
     ? `<span class="badge b-ok">${icon("check", 12)}Exported · ${fmtDur(s.seconds)}</span>`
     : `<span class="badge b-ok">${icon("check", 12)}Ready to export · ${fmtDur(s.seconds)}</span>`;
@@ -113,6 +115,7 @@ async function go(view, options = {}) {
 
 function defaultStage(book) {
   if (book.state !== "ready") return "review";
+  if (book.cleaned && !jobFor(book.id) && !book.summary.done) return "export";
   const job = jobFor(book.id);
   if (job && job.kind === "create") return "create";
   const s = book.summary;
@@ -143,6 +146,8 @@ function renderLive() {
   applyTheme();
   const nav = $(".nav");
   if (nav) nav.outerHTML = navHtml();
+  // Rebuilding the screen would close an open drop-down list.
+  if (document.activeElement?.tagName === "SELECT" && $("#screen")?.contains(document.activeElement)) return;
   if (S.view === "library" || S.view === "queue" || (S.view === "book" && (S.stage === "create" || S.stage === "export"))) {
     $("#screen").innerHTML = ({ library: libraryScreen, queue: queueScreen, book: bookScreen })[S.view]();
     afterRender();
@@ -180,6 +185,7 @@ function libraryScreen() {
       <div><b>Turn a book into an audiobook</b><span class="muted">Drop a PDF, EPUB, TXT or HTML file here. Everything stays on your computer.</span></div>
       <div class="acts"><button class="btn" data-act="choose-folder">${icon("folder")}Add a folder</button><button class="btn primary" data-act="choose-files">Choose file</button></div>
     </div>
+    ${books.length ? batchBar(books) : ""}
     ${books.length ? `<div class="books">${books.map(bookCard).join("")}</div>`
       : `<div class="empty"><b>No audiobooks yet</b>Add a book to get started.</div>`}
   </div>`;
@@ -189,9 +195,47 @@ function bookCard(book) {
   const job = activeJob(), s = book.summary;
   const running = job && job.book_id === book.id && job.kind === "create" && s;
   const pct = running ? Math.round(100 * (s.done + (job.chapter_progress || 0)) / Math.max(s.included, 1)) : 0;
-  return `<button class="card book" data-act="open" data-id="${esc(book.id)}">${coverHtml(book)}
+  const picked = S.selected.has(book.id);
+  return `<div class="bookwrap"><button class="cbx pick ${picked ? "on" : ""}" data-act="pick-book" data-id="${esc(book.id)}" aria-pressed="${picked}" title="Select this book">${picked ? icon("check", 12) : ""}</button>
+    <button class="card book ${picked ? "picked" : ""}" data-act="open" data-id="${esc(book.id)}">${coverHtml(book)}
     <div class="grow"><div class="t">${esc(book.title)}</div><div class="a">${esc(book.author || book.format.toUpperCase())}</div>
-    ${bookBadge(book)}${running ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div></button>`;
+    ${bookBadge(book)}${running ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</div></button></div>`;
+}
+
+function batchFormat() {
+  if (!S.overview?.ffmpeg) return "mp3";
+  return S.batch.format || S.overview?.settings?.export_format || "m4b";
+}
+
+function outputControls(fallback) {
+  const settings = S.overview?.settings || {};
+  return `<div class="outrow"><div class="grow"><b>Output folder</b><small class="muted">${esc(settings.output_dir || fallback)}</small></div>
+      <button class="btn sm" data-act="output-folder">${icon("folder", 14)}Change</button>
+      ${settings.output_dir ? `<button class="btn sm ghost" data-act="output-reset">Reset</button>` : ""}</div>
+    <label class="check"><input type="checkbox" data-act="cleanup" ${settings.delete_intermediate ? "checked" : ""}>
+      Delete intermediate files after export <span class="muted small">(chapter audio and voice samples)</span></label>`;
+}
+
+function batchBar(books) {
+  const ids = books.map((book) => book.id);
+  S.selected = new Set([...S.selected].filter((id) => ids.includes(id)));
+  const count = S.selected.size || books.filter((book) => !book.exported && book.state !== "error" && !jobFor(book.id)).length;
+  const working = books.some((book) => jobFor(book.id)?.kind === "create");
+  const option = (value, label, current) => `<option value="${value}" ${String(current) === value ? "selected" : ""}>${esc(label)}</option>`;
+  const groups = (S.allVoices || []).map((group) => `<optgroup label="${esc(group.label)}">${group.voices.map((v) => option(v.id, v.name, S.batch.voice)).join("")}</optgroup>`).join("");
+  return `<div class="card panel batch">
+    <div class="brow"><h2 class="grow">Convert many books at once</h2>
+      <button class="btn sm" data-act="select-all">${S.selected.size === books.length ? "Clear selection" : "Select all"}</button></div>
+    <div class="brow">
+      <label>Voice <select data-act="batch" data-key="voice">${option("", "Each book's own voice", S.batch.voice)}${groups}</select></label>
+      <label>Speed <select data-act="batch" data-key="speed">${option("", "Each book's own", S.batch.speed)}${["0.8", "0.9", "1", "1.1", "1.2", "1.3"].map((v) => option(v, v + "×", S.batch.speed)).join("")}</select></label>
+      <label>Format <select data-act="batch" data-key="format">${S.overview?.ffmpeg ? option("m4b", "Audiobook (M4B)", batchFormat()) : ""}${option("mp3", "MP3 per chapter", batchFormat())}</select></label>
+    </div>
+    ${outputControls("Each book's folder in the library")}
+    <div class="brow"><span class="muted small grow">${S.selected.size ? plural(S.selected.size, "book") + " selected" : "Nothing selected: converts every book not exported yet"}</span>
+      ${working ? `<button class="btn" data-act="stop-all">${icon("stop", 12)}Stop all</button>` : ""}
+      <button class="btn primary big" data-act="convert-all" ${count ? "" : "disabled"}>${icon("play")}Convert ${plural(count, "book")}</button></div>
+  </div>`;
 }
 
 // ---------------------------------------------------------------- book
@@ -454,10 +498,11 @@ function exportStage(book) {
   if (book.state !== "ready") return stateNotice(book);
   const s = book.summary, job = jobFor(book.id), ffmpeg = S.overview?.ffmpeg;
   const complete = s.included && s.done === s.included;
+  const cleaned = book.cleaned && !s.done;
   const format = S.exportFormat || (ffmpeg ? S.overview?.settings?.export_format : "mp3") || "m4b";
   const exporting = job && job.kind === "export";
   const option = (id, title, text, disabled) => `<button class="opt ${format === id ? "on" : ""}" data-act="format" data-format="${id}" ${disabled ? "disabled" : ""}><b>${title}</b><small>${text}</small></button>`;
-  return `${complete ? "" : `<div class="notice info">${icon("alert")}<div>Create every chapter before exporting. ${s.done} of ${s.included} are ready.</div><button class="btn sm" data-act="stage" data-stage="create">Go to Create audio</button></div>`}
+  return `${cleaned ? `<div class="notice info">${icon("check")}<div>Exported. The chapter audio was deleted; create it again to export in another format.</div><button class="btn sm" data-act="stage" data-stage="create">Go to Create audio</button></div>` : complete ? "" : `<div class="notice info">${icon("alert")}<div>Create every chapter before exporting. ${s.done} of ${s.included} are ready.</div><button class="btn sm" data-act="stage" data-stage="create">Go to Create audio</button></div>`}
   ${book.error && !exporting ? `<div class="notice err">${icon("alert")}<div>${esc(book.error)}</div></div>` : ""}
   <div class="ggrid">
     <div class="card panel">
@@ -467,8 +512,9 @@ function exportStage(book) {
       <div class="plain" style="margin-top:8px">
         <div class="srow"><div class="l"><b>Title and author</b><small>${esc(book.title)}${book.author ? " · " + esc(book.author) : ""}</small></div><button class="btn" data-act="details">Edit</button></div>
         <div class="srow"><div class="l"><b>Cover</b><small>${book.cover_url ? "From the book" : "None found; the audiobook will have no cover"}</small></div>${book.cover_url ? coverHtml(book, "sm") : ""}</div>
-        <div class="srow"><div class="l"><b>Saved in</b><small>${esc(book.folder)}/export</small></div><button class="btn" data-act="reveal" data-which="folder">${icon("folder")}Open folder</button></div>
+        <div class="srow"><div class="l"><b>Library copy</b><small>${esc(book.folder)}</small></div><button class="btn" data-act="reveal" data-which="folder">${icon("folder")}Open folder</button></div>
       </div>
+      ${outputControls(book.folder + "/export")}
       <div class="footer-acts"><span class="muted small">${exporting ? "Exporting… this takes about a minute for a long book." : complete ? `~${fmtDur(s.seconds)} of audio in ${plural(s.included, "chapter")}.` : ""}</span>
         <button class="btn primary big" data-act="export" ${complete && !exporting && !busy(book) ? "" : "disabled"}>${exporting ? '<span class="spin"></span>Exporting…' : icon("dl") + (book.export ? "Export again" : "Export audiobook")}</button></div>
     </div>
@@ -616,6 +662,16 @@ async function previewChapter(chapterId) {
 // ---------------------------------------------------------------- actions
 
 const actions = {
+  "pick-book": (el) => { if (!S.selected.delete(el.dataset.id)) S.selected.add(el.dataset.id); render(); },
+  "select-all": () => { const books = S.overview?.books || []; S.selected = new Set(S.selected.size === books.length ? [] : books.map((b) => b.id)); render(); },
+  "convert-all": async () => {
+    const count = await call("convert_all", [...S.selected], S.batch.voice, S.batch.speed, batchFormat());
+    S.selected.clear(); await refresh(); render();
+    toast(count ? `Queued ${plural(count, "book")}.` : "No book to convert.");
+  },
+  "stop-all": async () => { await call("stop_all"); await refresh(); render(); },
+  "output-folder": async () => { if (await call("choose_output_folder")) { await refresh(); render(); } },
+  "output-reset": async () => { await call("reset_output_folder"); await refresh(); render(); },
   nav: (el) => go(el.dataset.view),
   open: (el) => go("book", { bookId: el.dataset.id }),
   stage: (el) => goStage(el.dataset.stage),
@@ -699,6 +755,11 @@ document.addEventListener("change", async (event) => {
     S.book = await call("book", S.bookId);
     if (result?.reread) { toast("Reading the text again for this language…"); S.stage = "review"; S.loadedChapter = null; await refresh(); render(); return; }
     await loadVoices(); render();
+  } else if (el.dataset.act === "batch") {
+    S.batch[el.dataset.key] = el.value; el.blur(); render();
+  } else if (el.dataset.act === "cleanup") {
+    await call("update_settings", { delete_intermediate: el.checked }).catch(() => {});
+    await refresh(); render();
   } else if (el.dataset.act === "setting") {
     await call("update_settings", { [el.dataset.key]: el.value }).catch(() => {});
     await refresh(); render();
@@ -757,6 +818,7 @@ async function start() {
   setupAudio();
   S.languages = await call("languages");
   await refresh();
+  S.allVoices = await Promise.all(S.languages.map(async (l) => ({ label: l.label, voices: await call("voices", l.code) })));
   render();
   setTimeout(loop, 700);
 }

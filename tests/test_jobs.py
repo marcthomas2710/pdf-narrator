@@ -176,3 +176,30 @@ def test_interrupted_import_is_reported_on_start(tmp_path):
     book = library.create_from_file(source)
     JobService(library, Settings(tmp_path / "settings.json"))
     assert library.get(book["id"])["state"] == "error"
+
+
+def test_batch_job_creates_exports_to_chosen_folder_and_cleans_up(tmp_path):
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    output = tmp_path / "out"
+    service.settings.update(output_dir=str(output), delete_intermediate=True)
+    (output / "book").mkdir(parents=True)  # another book's export must not be overwritten
+    book = _imported_book(tmp_path, library, service, chapters=2)
+    service.submit("create", book["id"], batch=True, voice="am_adam", speed=1.2, format="mp3")
+    _wait_idle(service)
+    book = library.get(book["id"])
+    assert book["voice"] == "am_adam" and book["speed"] == 1.2
+    assert Path(book["export"]["path"]) == (output / "book (2)").resolve()
+    assert list((output / "book (2)").glob("*.mp3"))
+    assert book["export"]["cleaned"] and not library.audio_dir(book).exists()
+    assert library.text_dir(book).is_dir() and library.source_path(book).is_file()
+    assert all(chapter["audio"] is None for chapter in book["chapters"])
+
+
+def test_batch_keeps_the_book_voice_for_another_language_and_keeps_audio_by_default(tmp_path):
+    library, service = _service(tmp_path, generate=_fake_generate([]))
+    book = _imported_book(tmp_path, library, service, chapters=2)
+    service.submit("create", book["id"], batch=True, voice="ff_siwis", speed=None, format="mp3")
+    _wait_idle(service)
+    book = library.get(book["id"])
+    assert book["voice"] == "af_heart" and book["export"]["format"] == "mp3"
+    assert library.summary(book)["done"] == library.summary(book)["included"]

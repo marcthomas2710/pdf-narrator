@@ -252,6 +252,47 @@ class Api:
             raise RuntimeError("Exporting an M4B needs FFmpeg. Install it, or export MP3 instead.")
         return self._jobs.submit("export", book_id, format=export_format)
 
+    def convert_all(self, book_ids, voice, speed, export_format):
+        """Queue create and export for many books; no ids means every book not exported yet."""
+        if voice and voice not in voices.voice_ids():
+            raise ValueError("Unknown voice.")
+        speed = float(speed) if speed else None
+        if speed is not None and not 0.5 <= speed <= 2.0:
+            raise ValueError("Reading speed must be between 0.5× and 2×.")
+        if export_format not in {"m4b", "mp3"}:
+            raise ValueError("Export format must be m4b or mp3.")
+        if export_format == "m4b" and not shutil.which("ffmpeg"):
+            raise RuntimeError("Exporting an M4B needs FFmpeg. Install it, or export MP3 instead.")
+        wanted = set(book_ids or [])
+        count = 0
+        for book in reversed(self._library.books()):
+            if not (book["id"] in wanted if wanted else not book.get("export")):
+                continue
+            ready = book["state"] == "ready" and any(chapter["included"] for chapter in book["chapters"])
+            if not (ready or book["state"] == "importing"):
+                continue
+            self._jobs.submit("create", book["id"], batch=True, voice=voice or None, speed=speed,
+                              format=export_format)
+            count += 1
+        return count
+
+    def stop_all(self):
+        jobs = self._jobs.snapshot()
+        for job in jobs["queued"] + ([jobs["active"]] if jobs["active"] else []):
+            if job["kind"] != "import":
+                self._jobs.cancel(job["book_id"])
+
+    def choose_output_folder(self):
+        import webview
+        folders = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not folders:
+            return None
+        self._settings.update(output_dir=str(Path(folders[0]).resolve()))
+        return self._settings.values["output_dir"]
+
+    def reset_output_folder(self):
+        self._settings.update(output_dir=None)
+
     def reveal(self, book_id, which="folder"):
         book = self._library.get(book_id)
         folder = self._library.book_dir(book_id)
@@ -269,6 +310,8 @@ class Api:
 
     def update_settings(self, changes):
         changes = dict(changes)
+        if "output_dir" in changes:
+            raise ValueError("Use choose_output_folder to change the output folder.")
         if "library_root" in changes:
             raise ValueError("Use choose_library_folder to change the library folder.")
         self._settings.update(**changes)
@@ -314,7 +357,8 @@ class Api:
             "voice_name": voices.describe(book["voice"])["name"] if book.get("voice") in voices.voice_ids() else None,
             "cover_url": self._server.media_url(cover) if cover and cover.is_file() else None,
             "summary": summary, "job": self._jobs.book_job(book["id"]),
-            "exported": bool(book.get("export")), "updated_at": book.get("updated_at"),
+            "exported": bool(book.get("export")),
+            "cleaned": bool((book.get("export") or {}).get("cleaned")), "updated_at": book.get("updated_at"),
         }
 
     def _detect_devices(self):

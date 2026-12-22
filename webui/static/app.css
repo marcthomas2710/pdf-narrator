@@ -236,3 +236,16 @@ body.dragging .dropzone{display:grid}
 
 @media(max-width:1020px){.rv,.vgrid,.ggrid,.sgrid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.pipe{grid-template-columns:repeat(2,1fr)}.stage:nth-child(2){border-right:0}.stage:nth-child(-n+2){border-bottom:1px solid var(--line)}.clist,.tablewrap{max-height:none}.editor{height:420px}}
 @media(max-width:700px){.wrap{padding:16px}.links{display:none}.bhead,.lhead,.drop{flex-wrap:wrap}.bhead .acts,.drop .acts{margin-left:0}.pipe{grid-template-columns:1fr}.stage{border-right:0;border-bottom:1px solid var(--line)}.out{grid-template-columns:1fr}}
+
+.batch{margin-bottom:22px;display:flex;flex-direction:column;gap:12px}
+.brow{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.brow label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.outrow{display:flex;align-items:center;gap:10px}
+.outrow b,.outrow small{display:block;word-break:break-all}
+.check{display:flex;align-items:center;gap:8px;cursor:pointer}
+.bookwrap{position:relative;display:grid;min-width:0}
+.bookwrap .pick{position:absolute;top:8px;right:8px;z-index:1}
+.book.picked{border-color:var(--accent)}
+
+.cbx.pick{background:var(--card)}
+.cbx.pick.on{background:var(--accent)}
