@@ -10,7 +10,7 @@ const S = {
   playing: null, previewId: null, tableFilter: "all", exportFormat: null,
   settingsTab: "general", activitySeq: 0, activity: [], drawer: false, logFilter: "all",
   diagnostics: null, modal: null, confirmRemove: false,
-  batch: { voice: "", speed: "", format: null }, selected: new Set(), allVoices: null, confirmClear: false,
+  batch: { voice: "", speed: "", format: null }, selected: new Set(), allVoices: null, confirmClear: false, confirmList: false,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -222,6 +222,8 @@ function batchBar(books) {
   const count = S.selected.size || books.filter((book) => !book.exported && book.state !== "error" && !jobFor(book.id)).length;
   const working = books.some((book) => jobFor(book.id)?.kind === "create");
   const removable = books.filter((book) => book.unconverted && (!S.selected.size || S.selected.has(book.id)) && (!jobFor(book.id) || jobFor(book.id).kind === "import")).length;
+  const listed = books.filter((book) => (!S.selected.size || S.selected.has(book.id)) && (!jobFor(book.id) || jobFor(book.id).kind === "import"));
+  const onlyHere = listed.filter((book) => book.library_only).length;
   const option = (value, label, current) => `<option value="${value}" ${String(current) === value ? "selected" : ""}>${esc(label)}</option>`;
   const groups = (S.allVoices || []).map((group) => `<optgroup label="${esc(group.label)}">${group.voices.map((v) => option(v.id, v.name, S.batch.voice)).join("")}</optgroup>`).join("");
   return `<div class="card panel batch">
@@ -235,6 +237,7 @@ function batchBar(books) {
     ${outputControls("Each book's folder in the library")}
     <div class="brow"><span class="muted small grow">${S.selected.size ? plural(S.selected.size, "book") + " selected" : "Nothing selected: converts every book not exported yet"}</span>
       ${removable ? `<button class="btn big danger" data-act="remove-unconverted" title="Removes the library copy only. Your original files are not touched.">${icon("trash", 14)}${S.confirmClear ? `Click again to remove ${plural(removable, "book")}` : `Remove ${removable} unconverted`}</button>` : ""}
+      ${listed.length ? `<button class="btn big danger" data-act="remove-books" title="Takes books off this list. Your original files and the audiobooks in your output folder are not touched.">${icon("trash", 14)}${S.confirmList ? `Click again to remove ${plural(listed.length, "book")}${onlyHere ? ` and delete audio of ${onlyHere} kept only here` : ""}` : S.selected.size ? `Remove ${listed.length} selected` : "Clear list"}</button>` : ""}
       ${working ? `<button class="btn" data-act="stop-all">${icon("stop", 12)}Stop all</button>` : ""}
       <button class="btn primary big" data-act="convert-all" ${count ? "" : "disabled"}>${icon("play")}Convert ${plural(count, "book")}</button></div>
   </div>`;
@@ -670,8 +673,14 @@ const actions = {
     const count = await call("remove_unconverted", [...S.selected]);
     S.selected.clear(); await refresh(); render(); toast(`Removed ${plural(count, "book")} from the library.`);
   },
-  "pick-book": (el) => { S.confirmClear = false; if (!S.selected.delete(el.dataset.id)) S.selected.add(el.dataset.id); render(); },
-  "select-all": () => { S.confirmClear = false; const books = S.overview?.books || []; S.selected = new Set(S.selected.size === books.length ? [] : books.map((b) => b.id)); render(); },
+  "remove-books": async () => {
+    if (!S.confirmList) { S.confirmList = true; S.confirmClear = false; render(); setTimeout(() => { if (S.confirmList) { S.confirmList = false; renderLive(); } }, 5000); return; }
+    S.confirmList = false;
+    const count = await call("remove_books", [...S.selected]);
+    S.selected.clear(); await refresh(); render(); toast(`Removed ${plural(count, "book")} from the list.`);
+  },
+  "pick-book": (el) => { S.confirmClear = false; S.confirmList = false; if (!S.selected.delete(el.dataset.id)) S.selected.add(el.dataset.id); render(); },
+  "select-all": () => { S.confirmClear = false; S.confirmList = false; const books = S.overview?.books || []; S.selected = new Set(S.selected.size === books.length ? [] : books.map((b) => b.id)); render(); },
   "convert-all": async () => {
     const count = await call("convert_all", [...S.selected], S.batch.voice, S.batch.speed, batchFormat());
     S.selected.clear(); await refresh(); render();
